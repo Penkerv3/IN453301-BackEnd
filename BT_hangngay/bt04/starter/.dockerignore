@@ -1,0 +1,3 @@
+# TODO(bt04-1.1): keep the build context small and free of secrets.
+#   Exclude at least: build output of every project, .git, and the .env file.
+*.md
