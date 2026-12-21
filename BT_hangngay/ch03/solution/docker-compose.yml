@@ -1,0 +1,60 @@
+# EduHub.Api + PostgreSQL in one command.
+#   cp .env.example .env            # then edit DB_PASSWORD (the file is git-ignored)
+#   docker compose up -d --build    # build the image, start postgres, wait until healthy, start the api
+#   curl http://localhost:5082/health
+#   docker compose logs -f api      # Serilog console output
+#   docker compose down             # stop and remove containers (add -v to delete the database volume as well)
+name: eduhub-ch03c
+
+services:
+  api:
+    build: .
+    image: eduhub-api:ch03c
+    container_name: eduhub-ch03c-api
+    ports:
+      - "${API_PORT:-5082}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      # Two underscores replace ":" in a configuration key. The password comes from .env, not from this file.
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=eduhub;Username=eduhub;Password=${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      # Demo convenience: create the schema and sample data on start. Real production applies migrations separately.
+      Database__AutoMigrate: "true"
+      Database__Seed: "true"
+      # Containers log to the console only; Docker collects it (docker compose logs).
+      LogFile__Path: ""
+    depends_on:
+      postgres:
+        condition: service_healthy   # wait until the database accepts connections, not just until it started
+    healthcheck:
+      # The runtime image has no curl or wget, and its default shell (sh) has no /dev/tcp: call bash explicitly
+      # to open a TCP connection and ask /health.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks: [backend]
+
+  postgres:
+    image: postgres:18
+    container_name: eduhub-ch03c-postgres
+    environment:
+      POSTGRES_DB: eduhub
+      POSTGRES_USER: eduhub
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    ports:
+      - "${DB_PORT:-5433}:5432"     # only so you can open psql from the host; the api reaches it as postgres:5432
+    volumes:
+      - pgdata:/var/lib/postgresql  # PostgreSQL 18 keeps its data one level above /data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eduhub -d eduhub"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [backend]
+
+volumes:
+  pgdata:
+
+networks:
+  backend:
